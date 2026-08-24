@@ -41,6 +41,12 @@ class RemineHarness(unittest.TestCase):
             self.calls.append(argv[0])
             if argv[0] == "scripts/coverage_check.py" and "run" in argv:
                 open(os.path.join(repo, "docs", "candidates-all.jsonl"), "w").write('{"x":1}\n')
+            if argv[0] == "scripts/eval_judge.py" and "split" in argv:
+                distill = argv[argv.index("--out-distill") + 1]
+                holdout = argv[argv.index("--out-holdout") + 1]
+                contents = open(self.eval, encoding="utf-8").read()
+                open(distill, "w", encoding="utf-8").write(contents)
+                open(holdout, "w", encoding="utf-8").write(contents)
             return 0
         self._orig = remine.run_stage
         remine.run_stage = fake_run
@@ -101,6 +107,9 @@ class RemineHarness(unittest.TestCase):
         self.assertEqual(self._stage(), remine.AWAIT_DISTILL)
         recs = [json.loads(l) for l in open(self.eval)]
         self.assertTrue(all(isinstance(r["idx"], int) for r in recs))  # every row has idx now
+        self.assertIn("scripts/eval_judge.py", self.calls)
+        self.assertTrue(os.path.exists(os.path.join(self.repo, "docs", "eval-distill.jsonl")))
+        self.assertTrue(os.path.exists(os.path.join(self.repo, "docs", "eval-holdout.jsonl")))
 
     # --- distill gate --------------------------------------------------------------------
 
@@ -112,6 +121,16 @@ class RemineHarness(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(self._stage(), remine.AWAIT_DISTILL)
 
+    def test_refuses_when_blind_split_changes_after_distill_handoff(self):
+        self._advance()
+        self._write(self.eval, [_rec(idx=1, human_text="changed")])
+        self._advance()                                   # -> await_distill, split locked
+        open(self.cart, "w").write("# cartridge v2 distilled\n")
+        with open(os.path.join(self.repo, "docs", "eval-holdout.jsonl"), "a") as fh:
+            fh.write(json.dumps(_rec(idx=2, human_text="leaked")) + "\n")
+        self.assertEqual(self._advance(), 2)
+        self.assertEqual(self._stage(), remine.AWAIT_DISTILL)
+
     def test_distill_advances_and_runs_deterministic_stages(self):
         self._advance()
         self._write(self.eval, [_rec(idx=1, human_text="changed")])
@@ -120,7 +139,7 @@ class RemineHarness(unittest.TestCase):
         self.assertEqual(self._advance(), 0)
         self.assertEqual(self._stage(), remine.AWAIT_JUDGE)
         self.assertIn("scripts/render_field_manual.py", self.calls)
-        self.assertIn("scripts/eval_judge.py", self.calls)
+        self.assertEqual(self.calls.count("scripts/eval_judge.py"), 1)
 
     # --- judge gate + complete -----------------------------------------------------------
 

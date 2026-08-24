@@ -78,11 +78,12 @@ python3 scripts/rumor remine --abort    clear the run state
 ```
 
 In order: it rebuilds candidates from the sources manifest and halts; you run the discovery
-Workflow to classify into `docs/eval-set.jsonl`, and remine validates the mine and backfills
-any missing `idx`; you re-distill `references/cartridge.md`, and remine renders the field
-manual and runs the SC3 split; you judge the blind holdout into `docs/predictions.jsonl`, and
-remine scores it and reports the delta. It will not report complete with an agentic stage
-skipped. See `README.md`.
+Workflow to classify into `docs/eval-set.jsonl`; remine validates the mine, backfills missing
+`idx`, and splits it into `docs/eval-distill.jsonl` plus a fingerprint-locked blind holdout;
+you re-distill `references/cartridge.md` from the distill set only; remine verifies the split
+did not change and renders the field manual; you judge the blind holdout into
+`docs/predictions.jsonl`, and remine scores it and reports the delta. It will not report
+complete with an agentic stage skipped or a changed holdout. See `README.md`.
 
 ## Files
 

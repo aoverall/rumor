@@ -2,7 +2,7 @@
 """Rumor remine: the real `rumor remine` orchestrator (fronted by scripts/rumor).
 
 Remine is part deterministic, part judgment. Three stages are scripts (regenerate
-candidates, render the field manual, validate SC3). Three are agentic and a script CANNOT
+candidates, split the eval-set, render the field manual, validate SC3). Three are agentic and a script CANNOT
 do them: classify the candidates (the discovery Workflow, agent-harness only), distill the
 cartridge (an agent writes taste), and judge the holdout (an agent labels it with and
 without the cartridge). A print-only checklist would be cosplay; faking the agentic stages
@@ -152,6 +152,8 @@ def _handoff(msg: str) -> None:
 
 def advance(repo: str) -> int:
     eval_path = _p(repo, "docs", "eval-set.jsonl")
+    distill_path = _p(repo, "docs", "eval-distill.jsonl")
+    holdout_path = _p(repo, "docs", "eval-holdout.jsonl")
     cart_path = _p(repo, "skill", "references", "cartridge.md")
     cands = _p(repo, "docs", "candidates-all.jsonl")
     state = load_state(repo)
@@ -191,13 +193,29 @@ def advance(repo: str) -> int:
         filled = backfill_idx(records)
         if filled:
             _write_records(eval_path, records)
+        # Split before distillation so the cartridge cannot see its validation holdout.
+        # eval_judge.py's SC3 contract requires the cartridge to be distilled from
+        # eval-distill.jsonl only; splitting after the cartridge is written leaks the answer.
+        if run_stage(repo, ["scripts/eval_judge.py", "split",
+                            "--eval", eval_path, "--holdout-frac", "0.25",
+                            "--out-distill", distill_path,
+                            "--out-holdout", holdout_path]) != 0:
+            print("remine: stage 'eval_judge split' failed", file=sys.stderr)
+            return 1
+        if fingerprint(distill_path) == "absent" or fingerprint(holdout_path) == "absent":
+            print("remine: stage 'eval_judge split' produced no split artifacts", file=sys.stderr)
+            return 1
         state = {"stage": AWAIT_DISTILL,
-                 "fp": {"cart": fingerprint(cart_path), "eval": fingerprint(eval_path)}}
+                 "fp": {"cart": fingerprint(cart_path),
+                        "eval": fingerprint(eval_path),
+                        "distill": fingerprint(distill_path),
+                        "holdout": fingerprint(holdout_path)}}
         save_state(repo, state)
         print(f"remine: classify accepted ({len(records)} records"
               f"{f', backfilled idx on {filled}' if filled else ''}).")
-        _handoff("Distill skill/references/cartridge.md from docs/eval-set.jsonl "
-                 "(see ONBOARDING.md for the distiller prompt).")
+        _handoff("Distill skill/references/cartridge.md from docs/eval-distill.jsonl ONLY. "
+                 "Do not read docs/eval-set.jsonl, docs/eval-holdout.jsonl, or the existing "
+                 "cartridge (see ONBOARDING.md for the leak-safe distiller prompt).")
         return 0
 
     if stage == AWAIT_DISTILL:
@@ -205,14 +223,17 @@ def advance(repo: str) -> int:
             print("remine: REFUSED. skill/references/cartridge.md is unchanged since the "
                   "distill handoff. Re-distill the cartridge first.", file=sys.stderr)
             return 2
-        # Stages 4 + 5a + 5b (deterministic): render, verify coverage, split for SC3.
+        if (fingerprint(distill_path) != state["fp"].get("distill") or
+                fingerprint(holdout_path) != state["fp"].get("holdout")):
+            print("remine: REFUSED. the blind split changed after the distill handoff. "
+                  "Re-run remine from a fresh classify stage before trusting SC3.",
+                  file=sys.stderr)
+            return 2
+        # Deterministic post-distill stages: render and verify source coverage. The blind
+        # split already exists and remains fingerprint-locked from the classify handoff.
         for label, argv in [
             ("render", ["scripts/render_field_manual.py"]),
-            ("coverage verify", ["scripts/coverage_check.py", "verify", "--repo", repo]),
-            ("eval_judge split", ["scripts/eval_judge.py", "split",
-                                   "--eval", eval_path, "--holdout-frac", "0.25",
-                                   "--out-distill", _p(repo, "docs", "eval-distill.jsonl"),
-                                   "--out-holdout", _p(repo, "docs", "eval-holdout.jsonl")])]:
+            ("coverage verify", ["scripts/coverage_check.py", "verify", "--repo", repo])]:
             if run_stage(repo, argv) != 0:
                 print(f"remine: stage '{label}' failed", file=sys.stderr)
                 return 1

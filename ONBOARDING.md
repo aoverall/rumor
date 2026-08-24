@@ -38,28 +38,32 @@ intact; raw candidates are judged. Then run `rumor remine` again.
 (The companion `rumor-discovery.js` is for a different host that injects a `ctx` object; it
 does not run on stock Claude Code.)
 
-## 2. Distill (agentic)
+## 2. Distill (agentic, blind-safe)
 
-remine halts and asks you to write your cartridge. Ask an agent to read `docs/eval-set.jsonl`
-and write `skill/references/cartridge.md` with this prompt (works for any user, replace
-nothing):
+After accepting the mine, remine splits it deterministically into `docs/eval-distill.jsonl`
+and the blind `docs/eval-holdout.jsonl`, then halts. Ask a fresh agent to read only the
+distill set and write `skill/references/cartridge.md` with this prompt (works for any user,
+replace nothing):
 
-> Read `docs/eval-set.jsonl` (labeled reaction records: what I said, what I was reacting to,
+> Read `docs/eval-distill.jsonl` (labeled reaction records: what I said, what I was reacting to,
 > a verdict, and the taste signal in `why`). Distill a dense, runtime-injectable cartridge of
 > MY taste: (1) who I am to an agent; (2) THE BAR, what separates "amazing" from merely
 > "acceptable" in my reactions, with real quoted exemplars; (3) the question behind my
 > questions; (4) when I want push (momentum) vs interrogate (premises questioned); (5)
 > standing dislikes that reliably land badly; (6) the oblique moves I make when something is
 > merely fine. Authoritative, concrete, quotable, 200-380 lines. Write it to
-> `skill/references/cartridge.md`.
+> `skill/references/cartridge.md`. Do not read `docs/eval-set.jsonl`,
+> `docs/eval-holdout.jsonl`, `docs/predictions.jsonl`, or the existing cartridge: any of them
+> can leak the blind holdout or a prior contaminated model into this distillation.
 
-Then run `rumor remine` again. It renders the field manual (`docs/field-manual.html`) and runs
-the SC3 split for you, then halts for the last step.
+Then run `rumor remine` again. It verifies the split fingerprints are unchanged, renders the
+field manual (`docs/field-manual.html`), verifies source coverage, and halts for the last step.
 
 ## 3. Judge (agentic, the validation gate)
 
-remine halts and asks you to validate that the cartridge actually helps. It has split the
-eval-set into `docs/eval-distill.jsonl` (used to distill) and a blind `docs/eval-holdout.jsonl`.
+remine halts and asks you to validate that the cartridge actually helps. The split was made
+before distillation and fingerprint-locked through it: `docs/eval-distill.jsonl` trained the
+cartridge, while `docs/eval-holdout.jsonl` stayed blind.
 Have an agent label the holdout TWICE, once WITH `skill/references/cartridge.md` in context and
 once WITHOUT, writing one row per held-out record to `docs/predictions.jsonl`:
 
